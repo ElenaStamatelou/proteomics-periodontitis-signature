@@ -1,0 +1,12 @@
+# Python >= 3.9 required (tested with 3.13)
+pandas
+numpy
+scipy
+scikit-learn
+xgboost
+shap
+boruta
+matplotlib
+seaborn
+openpyxl
+statsmodels

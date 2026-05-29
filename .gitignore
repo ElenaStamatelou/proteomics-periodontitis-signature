@@ -1,0 +1,21 @@
+# Data files — never commit patient/clinical data
+*.csv
+*.xlsx
+*.xls
+Data/
+
+# Results — generated outputs, not source code
+Results/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.egg-info/
+
+# macOS
+.DS_Store
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
