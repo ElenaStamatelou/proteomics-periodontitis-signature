@@ -103,7 +103,10 @@ published/
 │   │   ├── PerioNoperio_shap_analysis.xlsx
 │   │   ├── PerioNoperio_LR_shap_.png
 │   │   ├── PerioNoperio_RF_shap_.png
-│   │   └── PerioNoperio_XGB_shap_.png
+│   │   ├── PerioNoperio_XGB_shap_.png
+│   │   ├── PerioNoperio_stable_proteins_stats.xlsx
+│   │   ├── PerioNoperio_stable_proteins_boxplots.png
+│   │   └── PerioNoperio_trend_boxplots.png
 │   ├── ControlGeneral/
 │   ├── ControlLocal/
 │   └── LocalGeneral/
@@ -116,7 +119,7 @@ published/
 
 ```bash
 git clone <repository-url>
-cd published
+cd proteomics-periodontitis-signature
 pip install -r requirements.txt
 ```
 
@@ -226,6 +229,8 @@ and proceed directly to Step 2.
 
 All outputs are saved to `Results/<task>/`:
 
+**Step 2 — Nested CV** (per task):
+
 | File | Contents |
 |------|----------|
 | `<task>_nestedCV_results.xlsx` | Per-model performance: AUC, sensitivity, specificity, balanced accuracy, Brier score, ECE/MCE; one sheet per model (LR, RF, XGB) |
@@ -235,6 +240,14 @@ All outputs are saved to `Results/<task>/`:
 | `<task>_XGB_shap_.png` | SHAP summary plot — XGBoost |
 
 Metrics are reported as **mean ± std [95% bootstrap CI]** across all outer folds and repeats.
+
+**Step 3 — Postprocessing** (per task):
+
+| File | Contents |
+|------|----------|
+| `<task>_stable_proteins_stats.xlsx` | Non-parametric test results (Mann-Whitney U) for each stable protein identified in Step 2 |
+| `<task>_stable_proteins_boxplots.png` | Boxplots per stable protein, grouped by binary class labels |
+| `PerioNoperio_trend_boxplots.png` | Boxplots across all three groups (control / localized / generalized) for ordinal trend analysis — PerioNoperio task only |
 
 ---
 
