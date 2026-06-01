@@ -144,6 +144,51 @@ FILE_CONFOUNDER = 'Data/PACMEL_inflammatory/SPSS_PACMEL_proteomics_wo_axium_shor
 OUTPUT_CSV      = 'Data/all_proteins.csv'
 ```
 
+#### `FILE_INFL` — Inflammatory Olink panel (Excel)
+
+Standard Olink Explore wide-format export. The reader skips the first 3 header rows and expects:
+- One row per sample, one column per protein (NPX values)
+- A column named `Assay` used as the sample identifier (`CorrespondingID`)
+- Columns `Plate ID`, `QC Warning`, `QC Deviation from median` (two of these)
+- The **last 4 rows** contain per-protein metadata: `Missing Data freq.` and `LOD`
+
+#### `FILE_ONC` — Immuno-oncology Olink panel (Excel)
+
+Standard Olink Explore **long-format** export. Required columns:
+
+| Column | Description |
+|--------|-------------|
+| `CorrespondingID` | Sample identifier |
+| `Assay` | Protein name |
+| `NPX` | Normalised protein expression value |
+| `MissingFreq` | Per-protein missing frequency |
+| `PlateLOD` | Plate limit of detection |
+| `QC_Warning` | Sample-level QC flag |
+| `QC Deviation Inc Ctrl` | QC deviation — incubation control |
+| `QC Deviation Det Ctrl` | QC deviation — detection control |
+
+The file is pivoted internally to wide format (samples × proteins).
+
+#### `FILE_TARGET` — Clinical target labels (CSV)
+
+One row per sample. Required columns:
+
+| Column | Description |
+|--------|-------------|
+| `OlinkCODE` | Sample identifier matching `CorrespondingID` in the Olink files |
+| `Control_0_perio_1` | Binary label: 0 = no periodontitis, 1 = periodontitis |
+| `Control_0_locperio_1_genperio_2` | Ordinal label: 0 = control, 1 = localized, 2 = generalized |
+
+#### `FILE_CONFOUNDER` — Confounder variables (CSV)
+
+One row per sample, with the sample identifier as the **index** (first column). Must contain the following columns (used in the confounder regression):
+
+`HbA1c`, `Age`, `Sex_0_male_1_female`, `Education`, `Smoking_0_no_1_yes`, `BMI_30_01`, `Waistcircum`, `Mean_SysBP`, `Mean_Diastolic_BP`, `Total_cholesterol`, `Triglycerides`, `MetS_IDF`
+
+#### `OUTPUT_CSV` — Preprocessed protein matrix (auto-generated)
+
+Path where the merged proteins + target labels are saved after Step 1. Created automatically; no input required.
+
 ---
 
 ### Option B — Bring your own protein matrix
