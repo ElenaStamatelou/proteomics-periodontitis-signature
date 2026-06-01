@@ -133,70 +133,101 @@ print("\n" + "=" * 70)
 print("STEP 3: POSTPROCESSING — STATISTICAL ANALYSIS")
 print("=" * 70)
 
-# ── Non-parametric tests ─────────────────────────────────────────────────────
-
-print("\n--- Perio vs No Perio (binary) ---")
-pp.nonparametric_analysis(
-    d_all_target.drop(columns=['multitarget']),
-    target_col='target',
-    group_names_map={0: 'no periodontitis', 1: 'periodontitis'}
-)
-
-print("\n--- Generalized Perio vs No Perio (binary) ---")
-d02 = d_all_target[d_all_target['multitarget'].isin([0.0, 2.0])].copy()
-pp.nonparametric_analysis(
-    d02.drop(columns=['target']).rename(columns={'multitarget': 'target'}),
-    target_col='target',
-    group_names_map={0: 'no periodontitis', 2: 'generalized periodontitis'}
-)
-
-print("\n--- Localized Perio vs No Perio (binary) ---")
-d01 = d_all_target[d_all_target['multitarget'].isin([0.0, 1.0])].copy()
-pp.nonparametric_analysis(
-    d01.drop(columns=['target']).rename(columns={'multitarget': 'target'}),
-    target_col='target',
-    group_names_map={0: 'no periodontitis', 1: 'localized periodontitis'}
-)
-
-print("\n--- All three groups (ordinal trend tests) ---")
-pp.nonparametric_analysis(
-    d_all_target.drop(columns=['target']).rename(columns={'multitarget': 'target'}),
-    target_col='target',
-    group_names_map={0: 'no periodontitis', 1: 'localized', 2: 'generalized'}
-)
-
-# ── Confounder analysis ───────────────────────────────────────────────────────
-# Stable proteins are read automatically from the nestedCV results Excel files.
-# For each prediction task, the union of stable features across LR / RF / XGB
-# is used. The correct filtered dataset is derived via input_data_config.
-
 import ast
 
-print("\n--- Confounder Analysis ---")
-confounder_df = pd.read_csv(FILE_CONFOUNDER, index_col=0)
+GROUP_LABELS = {
+    'PerioNoperio':   {0: 'No periodontitis', 1: 'Periodontitis'},
+    'ControlGeneral': {0: 'Control',           2: 'Generalized periodontitis'},
+    'ControlLocal':   {0: 'Control',           1: 'Localized periodontitis'},
+    'LocalGeneral':   {1: 'Localized',         2: 'Generalized'},
+}
 
-for pred in PREDICTIONS:
+def _load_stable_proteins(pred):
+    """Read stable proteins (union across LR/RF/XGB) from a nestedCV results file."""
     results_path = os.path.join(_HERE, 'Results', pred, f'{pred}_nestedCV_results.xlsx')
     if not os.path.exists(results_path):
-        print(f"\n  {pred}: results file not found, skipping.")
-        continue
-
-    # Collect stable features across all models (union)
-    stable_proteins = set()
+        return None
+    stable = set()
     for sheet_df in pd.read_excel(results_path, sheet_name=None).values():
         raw = sheet_df['stable_features'].iloc[0]
         feats = ast.literal_eval(raw) if isinstance(raw, str) else raw
         if isinstance(feats, list):
-            stable_proteins.update(feats)
+            stable.update(feats)
+    return stable
+
+# ── Binary comparisons: stable proteins per task ─────────────────────────────
+print("\n--- Post-hoc statistical analysis: stable proteins (binary) ---")
+for pred in PREDICTIONS:
+    stable_proteins = _load_stable_proteins(pred)
+    if stable_proteins is None:
+        print(f"\n  {pred}: results file not found, skipping.")
+        continue
 
     df_task, _, _, _ = pp.input_data_config(d_all_target.copy(), pred)
     stable_proteins = [p for p in stable_proteins if p in df_task.columns]
 
     if not stable_proteins:
-        print(f"\n  {pred}: no stable proteins found, skipping confounder analysis.")
+        print(f"\n  {pred}: no stable proteins identified — skipping.")
         continue
 
-    print(f"\n  {pred}: confounder analysis for {stable_proteins}")
+    print(f"\n  {pred}: {stable_proteins}")
+    save_path = os.path.join(_HERE, 'Results', pred, f'{pred}_stable_proteins_boxplots.png')
+    stats_results = pp.stable_protein_statistics(
+        df_task, stable_proteins,
+        target_col='target',
+        group_names_map=GROUP_LABELS.get(pred),
+        save_path=save_path
+    )
+    stats_excel_path = os.path.join(
+        _HERE, 'Results', pred, f'{pred}_stable_proteins_stats.xlsx'
+    )
+    if isinstance(stats_results, pd.DataFrame):
+        stats_results.to_excel(stats_excel_path, index=False)
+    elif isinstance(stats_results, dict):
+        with pd.ExcelWriter(stats_excel_path, engine='openpyxl') as writer:
+            for k, df in stats_results.items():
+                df.to_excel(writer, sheet_name=k[:31], index=False)
+    print(f"  Results saved to {stats_excel_path}")
+
+# ── Ordinal trend: stable proteins from PerioNoperio (3 groups) ──────────────
+print("\n--- Ordinal trend: stable proteins from PerioNoperio (control < localized < generalized) ---")
+stable_perio = _load_stable_proteins('PerioNoperio')
+if stable_perio:
+    d3 = d_all_target.drop(columns=['target']).rename(columns={'multitarget': 'target'})
+    stable_in_d3 = [p for p in stable_perio if p in d3.columns]
+    if stable_in_d3:
+        trend_path = os.path.join(
+            _HERE, 'Results', 'PerioNoperio', 'PerioNoperio_trend_boxplots.png'
+        )
+        pp.stable_protein_statistics(
+            d3, stable_in_d3,
+            target_col='target',
+            group_names_map={0: 'No periodontitis', 1: 'Localized', 2: 'Generalized'},
+            save_path=trend_path
+        )
+    else:
+        print("  No stable proteins found in 3-group dataset.")
+else:
+    print("  PerioNoperio results not found — skipping.")
+
+# ── Confounder analysis ───────────────────────────────────────────────────────
+print("\n--- Confounder Analysis ---")
+confounder_df = pd.read_csv(FILE_CONFOUNDER, index_col=0)
+
+for pred in PREDICTIONS:
+    stable_proteins = _load_stable_proteins(pred)
+    if stable_proteins is None:
+        print(f"\n  {pred}: results file not found, skipping.")
+        continue
+
+    df_task, _, _, _ = pp.input_data_config(d_all_target.copy(), pred)
+    stable_proteins = [p for p in stable_proteins if p in df_task.columns]
+
+    if not stable_proteins:
+        print(f"\n  {pred}: no stable proteins — skipping confounder analysis.")
+        continue
+
+    print(f"\n  {pred}: {stable_proteins}")
     matches = [{"protein": p, "target": "target"} for p in stable_proteins]
     pp.run_confounder_analysis(df_task, matches, confounder_df, CONFOUNDERS)
 

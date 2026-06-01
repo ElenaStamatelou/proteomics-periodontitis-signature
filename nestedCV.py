@@ -656,7 +656,7 @@ def select_final_hyperparameters(results_df):
             print(f"Defaulting to first tied HP: {selected_hp}")
             return selected_hp
 
-def nestedCV(data, model_class, model_name, hyperparams_list, outer_folds, outer_repeats, inner_folds,  consensus_threshold, pred, random_seed=42,):
+def nestedCV(data, model_class, model_name, hyperparams_list, outer_folds, outer_repeats, inner_folds,  consensus_threshold, pred, random_seed=42, run_shap=True):
     X = data.drop('target', axis=1)
     y = data['target']
 
@@ -777,8 +777,8 @@ def nestedCV(data, model_class, model_name, hyperparams_list, outer_folds, outer
     auc_std = round(float(outer_fold_results_summary['outer_roc_auc'].std()), 2)
     print(f"Balanced Accuracy: {ba_mean} ± {ba_std}, ROC AUC: {auc_mean} ± {auc_std}")
 
-    # Run SHAP analysis with consensus features
-    if len(best_outer_features) > 0:
+    # Run SHAP analysis with consensus features (only when requested)
+    if run_shap and len(best_outer_features) > 0:
         shap_df = shap_values(data, model_class, model_name, best_outer_hp, best_outer_features, pred, outer_folds)
         freq_map = {
             feat: int(round(details['selection_frequency'] * 100))
@@ -790,7 +790,7 @@ def nestedCV(data, model_class, model_name, hyperparams_list, outer_folds, outer
         shap_df = pd.DataFrame()
     return nestedCV_results, shap_df
 
-def logistic_regression(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred):
+def logistic_regression(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=True):
     """
     Perform hyperparameter tuning and model evaluation for Logistic Regression.
     """
@@ -806,10 +806,10 @@ def logistic_regression(df, outer_folds, outer_repeats, inner_folds, consensus_t
         {'C': 10,  'penalty': 'l2', 'solver': 'lbfgs', 'max_iter': 2000, 'class_weight': 'balanced'},
     ]
     print(f'LR repeated stratified nested CV with {len(lr_params)} hyperparameter combinations {outer_repeats}x{outer_folds} outer folds and {inner_folds} inner folds')
-    lr_nestedCV_results, lr_shap = nestedCV(df, LogisticRegression, 'LR', lr_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
+    lr_nestedCV_results, lr_shap = nestedCV(df, LogisticRegression, 'LR', lr_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=run_shap)
     return lr_nestedCV_results, lr_shap
 
-def random_forest(df,  outer_folds, outer_repeats, inner_folds, consensus_threshold, pred):
+def random_forest(df,  outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=True):
 
     # Get dynamic CPU count
     n_jobs = get_optimal_n_jobs()
@@ -821,10 +821,10 @@ def random_forest(df,  outer_folds, outer_repeats, inner_folds, consensus_thresh
         for n, d, l in [(100, 3, 3), (100, 3, 5), (100, None, 3), (100, None, 5)]
     ]
     print('Random Forest')
-    rf_nestedCV_results, rf_shap = nestedCV(df, RandomForestClassifier, 'RF', rf_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
+    rf_nestedCV_results, rf_shap = nestedCV(df, RandomForestClassifier, 'RF', rf_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=run_shap)
     return rf_nestedCV_results, rf_shap
 
-def xgboost(df,  outer_folds, outer_repeats, inner_folds, consensus_threshold, pred):
+def xgboost(df,  outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=True):
     # Calculate class imbalance ratio
     neg_count = (df['target'] == 0).sum()
     pos_count = (df['target'] == 1).sum()
@@ -857,7 +857,7 @@ def xgboost(df,  outer_folds, outer_repeats, inner_folds, consensus_threshold, p
             'random_state': 42
         })
 
-    xgb_nestedCV_results, xgb_shap = nestedCV(df, XGBClassifier, 'XGB', xgb_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
+    xgb_nestedCV_results, xgb_shap = nestedCV(df, XGBClassifier, 'XGB', xgb_params, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=run_shap)
     return xgb_nestedCV_results, xgb_shap
 
 def main_nestedCV(df, outer_folds, outer_repeats, inner_folds, pred, top_proteins_spec=5):
@@ -875,22 +875,12 @@ def main_nestedCV(df, outer_folds, outer_repeats, inner_folds, pred, top_protein
     excel_path = f"{full_path}/{pred}_nestedCV_results.xlsx"
 
     all_results = {}
-    all_shap = {}
 
-    # Logistic Regression
-    lr_results, lr_shap = logistic_regression(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
-    all_results['LR'] = lr_results
-    all_shap['LR'] = lr_shap
-
-    # Random Forest
-    rf_results, rf_shap = random_forest(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
-    all_results['RF'] = rf_results
-    all_shap['RF'] = rf_shap
-
-    # XGBoost
-    xgb_results, xgb_shap = xgboost(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred)
-    all_results['XGB'] = xgb_results
-    all_shap['XGB'] = xgb_shap
+    # Run all three models without SHAP
+    lr_results,  _ = logistic_regression(df, outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=False)
+    rf_results,  _ = random_forest(df,       outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=False)
+    xgb_results, _ = xgboost(df,             outer_folds, outer_repeats, inner_folds, consensus_threshold, pred, run_shap=False)
+    all_results = {'LR': lr_results, 'RF': rf_results, 'XGB': xgb_results}
 
     # Write nested CV results — one sheet per algorithm
     with pd.ExcelWriter(excel_path, engine='openpyxl') as writer:
@@ -898,12 +888,31 @@ def main_nestedCV(df, outer_folds, outer_repeats, inner_folds, pred, top_protein
             result_df.to_excel(writer, sheet_name=algo_name, index=False)
     print(f"\nResults saved to {excel_path}")
 
-    # Write SHAP analysis — one sheet per algorithm
-    shap_excel_path = f"{full_path}/{pred}_shap_analysis.xlsx"
-    with pd.ExcelWriter(shap_excel_path, engine='openpyxl') as writer:
-        for algo_name, shap_df in all_shap.items():
-            if shap_df is not None and not shap_df.empty:
-                shap_df.to_excel(writer, sheet_name=algo_name, index=True)
-    print(f"SHAP analysis saved to {shap_excel_path}")
+    # Find best model by mean ROC AUC and run SHAP only for that model
+    def _mean_auc(result_df):
+        return float(result_df['roc_auc'].iloc[0].split(' ')[0])
+
+    best_name = max(all_results, key=lambda k: _mean_auc(all_results[k]))
+    best_result = all_results[best_name]
+    best_features = best_result['stable_features'].iloc[0]
+    best_params   = best_result['best_params'].iloc[0][0]
+
+    model_class_map = {
+        'LR':  LogisticRegression,
+        'RF':  RandomForestClassifier,
+        'XGB': XGBClassifier,
+    }
+
+    print(f"\nBest model by ROC AUC: {best_name} ({_mean_auc(best_result):.2f})")
+
+    if isinstance(best_features, list) and len(best_features) > 0:
+        shap_df = shap_values(df, model_class_map[best_name], best_name,
+                              best_params, best_features, pred, outer_folds)
+        shap_excel_path = f"{full_path}/{pred}_shap_analysis.xlsx"
+        with pd.ExcelWriter(shap_excel_path, engine='openpyxl') as writer:
+            shap_df.to_excel(writer, sheet_name=best_name, index=True)
+        print(f"SHAP analysis saved to {shap_excel_path}")
+    else:
+        print(f"No stable features for {best_name} — SHAP analysis skipped.")
 
     return pd.concat(all_results.values(), ignore_index=True)

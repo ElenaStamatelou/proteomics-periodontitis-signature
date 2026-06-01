@@ -7,62 +7,75 @@ A machine learning pipeline for binary classification of periodontitis subtypes 
 ## Algorithm Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  STEP 1 — PREPROCESSING                                     │
-│                                                             │
-│  Raw Olink Excel files (inflammatory + immuno-oncology)     │
-│       ↓                                                     │
-│  read_inflammatory_data() / read_immunooncology_data()      │
-│       ↓                                                     │
-│  identify_protein_sets()                                    │
-│    → common proteins (present in both panels)               │
-│    → unique proteins (per panel)                            │
-│       ↓                                                     │
-│  process_proteins()                                         │
-│    → for common proteins: keep panel with lower             │
-│      missing frequency; all proteins retained               │
-│       ↓                                                     │
-│  merge_unique_common() + merge_with_target()                │
-│    → all_proteins.csv  (samples × proteins + targets)       │
-└─────────────────────────────────────────────────────────────┘
-                          ↓
-┌─────────────────────────────────────────────────────────────┐
-│  STEP 2 — NESTED CROSS-VALIDATION                           │
-│  (repeated independently for each prediction task)          │
-│                                                             │
-│  input_data_config()  →  filter samples & encode target     │
-│       ↓                                                     │
-│  Outer loop: 20 repeats × 4–5 stratified folds              │
-│    └── Inner loop: 3–4 folds                                │
-│          ├── Boruta feature selection                        │
-│          └── Hyperparameter tuning                          │
-│               (Logistic Regression / Random Forest / XGBoost)│
-│       ↓                                                     │
-│  Consensus feature selection                                │
-│    → stability threshold (Meinshausen & Bühlmann 2010)      │
-│    → features selected in ≥ threshold% of outer folds       │
-│       ↓                                                     │
-│  Final hyperparameter selection (majority vote)             │
-│       ↓                                                     │
-│  SHAP analysis on consensus features                        │
-│       ↓                                                     │
-│  Results/  ←  Excel (metrics) + PNG (SHAP plots)            │
-└─────────────────────────────────────────────────────────────┘
-                          ↓
-┌─────────────────────────────────────────────────────────────┐
-│  STEP 3 — POSTPROCESSING                                    │
-│                                                             │
-│  Non-parametric statistical tests                           │
-│    ├── 2 groups  →  Mann-Whitney U                          │
-│    └── 3 groups  →  Kruskal-Wallis                          │
-│                      Jonckheere-Terpstra (trend)            │
-│                      Spearman correlation (trend)           │
-│       ↓                                                     │
-│  Confounder analysis (per stable protein from Step 2)       │
-│    → OLS regression with backward elimination               │
-│      or univariate selection + multivariable regression     │
-│      (choice based on n/10 sample size rule)                │
-└─────────────────────────────────────────────────────────────┘
++---------------------------------------------------------------+
+|  STEP 1 -- PREPROCESSING                                      |
+|                                                               |
+|  Raw Olink Excel files (inflammatory + immuno-oncology)       |
+|       |                                                       |
+|       v                                                       |
+|  read_inflammatory_data() / read_immunooncology_data()        |
+|       |                                                       |
+|       v                                                       |
+|  identify_protein_sets()                                      |
+|    -> common proteins (present in both panels)                |
+|    -> unique proteins (per panel)                             |
+|       |                                                       |
+|       v                                                       |
+|  process_proteins()                                           |
+|    -> for common proteins: keep panel with lower              |
+|       missing frequency; all proteins retained                |
+|       |                                                       |
+|       v                                                       |
+|  merge_unique_common() + merge_with_target()                  |
+|    -> all_proteins.csv  (samples x proteins + targets)        |
++---------------------------------------------------------------+
+                           |
+                           v
++---------------------------------------------------------------+
+|  STEP 2 -- NESTED CROSS-VALIDATION                            |
+|  (repeated independently for each prediction task)            |
+|                                                               |
+|  input_data_config()  ->  filter samples & encode target      |
+|       |                                                       |
+|       v                                                       |
+|  Outer loop: 20 repeats x 4-5 stratified folds                |
+|    |                                                          |
+|    +-- Inner loop: 3-4 folds                                  |
+|          |-- Boruta feature selection                         |
+|          +-- Hyperparameter tuning                            |
+|               (Logistic Regression / Random Forest / XGBoost) |
+|       |                                                       |
+|       v                                                       |
+|  Consensus feature selection                                  |
+|    -> stability threshold (Meinshausen & Buhlmann 2010)       |
+|    -> features selected in >= threshold% of outer folds       |
+|       |                                                       |
+|       v                                                       |
+|  Final hyperparameter selection (majority vote)               |
+|       |                                                       |
+|       v                                                       |
+|  SHAP analysis on consensus features                          |
+|       |                                                       |
+|       v                                                       |
+|  Results/  <-  Excel (metrics) + PNG (SHAP plots)             |
++---------------------------------------------------------------+
+                           |
+                           v
++---------------------------------------------------------------+
+|  STEP 3 -- POSTPROCESSING                                     |
+|                                                               |
+|  Non-parametric statistical tests                             |
+|    |-- 2 groups  ->  Mann-Whitney U                           |
+|    +-- 3 groups  ->  Kruskal-Wallis                           |
+|                       Jonckheere-Terpstra (trend)             |
+|                       Spearman correlation (trend)            |
+|       |                                                       |
+|       v                                                       |
+|  Confounder analysis (per stable protein from Step 2)         |
+|    -> OLS regression with backward elimination                |
+|       or univariate selection + multivariable regression      |
+|       (choice based on n/10 sample size rule)                 |
++---------------------------------------------------------------+
 ```
 
 ### Prediction tasks
@@ -196,7 +209,7 @@ Metrics are reported as **mean ± std [95% bootstrap CI]** across all outer fold
 
 If you use this code, please cite:
 
-> [manuscript in preparation]
+> Kosho, M. X. F., Stamatelou, E., & Loos, B. G. (2026). Machine learning-based analysis of oral rinse samples to identify proteomic signatures for severe periodontitis. A pilot study. *Scientific Reports* (Manuscript in second revision).
 
 ---
 

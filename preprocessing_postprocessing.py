@@ -21,7 +21,8 @@ import seaborn as sns
 import statsmodels.api as sm
 
 from scipy import stats
-from scipy.stats import kruskal, mannwhitneyu, shapiro, spearmanr
+from scipy.stats import (kruskal, mannwhitneyu, shapiro, spearmanr,
+                         ttest_ind, f_oneway, pearsonr)
 from statsmodels.stats.multitest import multipletests
 
 
@@ -97,7 +98,6 @@ def read_inflammatory_data(file_path):
     d_inf = d_inf.apply(pd.to_numeric, errors='coerce')
 
     return d_inf, missing_frequency_infl, qc_warning_inf
-
 
 def identify_protein_sets(d_inf, d_onc, missing_frequency_infl, missing_frequency_onc,
                    qc_warning_inf, qc_warning_onc):
@@ -339,9 +339,6 @@ def mann_whitney_analysis(data, target_col='target', alpha=0.05,
 
     proteins = [col for col in data.columns if col != target_col]
     results = []
-    print(f"Performing Mann-Whitney U tests for {len(proteins)} proteins "
-          f"(groups: {unique_targets[0]} vs {unique_targets[1]})...")
-
     for protein in proteins:
         group1 = data[data[target_col] == unique_targets[0]][protein].dropna()
         group2 = data[data[target_col] == unique_targets[1]][protein].dropna()
@@ -375,10 +372,7 @@ def mann_whitney_analysis(data, target_col='target', alpha=0.05,
         results_df['p_corrected'] = corrected_p
         results_df['significant_corrected'] = corrected_p < alpha
 
-    results_df = results_df.sort_values('p_value')
-    print(f"Significant (uncorrected): {results_df['significant'].sum()}  "
-          f"Significant (corrected): {results_df['significant_corrected'].sum()}")
-    return results_df
+    return results_df.sort_values('p_value')
 
 
 def kruskal_wallis_analysis(data, target_col='target', alpha=0.05,
@@ -390,7 +384,6 @@ def kruskal_wallis_analysis(data, target_col='target', alpha=0.05,
     """
     proteins = [col for col in data.columns if col != target_col]
     results = []
-    print(f"Performing Kruskal-Wallis tests for {len(proteins)} proteins...")
 
     for protein in proteins:
         groups, group_labels = [], []
@@ -420,10 +413,7 @@ def kruskal_wallis_analysis(data, target_col='target', alpha=0.05,
         results_df['p_corrected'] = corrected_p
         results_df['significant_corrected'] = corrected_p < alpha
 
-    results_df = results_df.sort_values('p_value')
-    print(f"Significant (uncorrected): {results_df['significant'].sum()}  "
-          f"Significant (corrected): {results_df['significant_corrected'].sum()}")
-    return results_df
+    return results_df.sort_values('p_value')
 
 
 def jonckheere_terpstra_test(data, target_col='target'):
@@ -434,7 +424,6 @@ def jonckheere_terpstra_test(data, target_col='target'):
     """
     proteins = [col for col in data.columns if col != target_col]
     results = []
-    print(f"Performing Jonckheere-Terpstra tests for {len(proteins)} proteins...")
 
     for protein in proteins:
         groups = [
@@ -485,7 +474,6 @@ def spearman_trend_test(data, target_col='target'):
     """Spearman correlation as a monotonic trend test for ordinal target."""
     proteins = [col for col in data.columns if col != target_col]
     results = []
-    print(f"Performing Spearman correlation tests for {len(proteins)} proteins...")
 
     for protein in proteins:
         clean_data = data[[protein, target_col]].dropna()
@@ -513,40 +501,38 @@ def spearman_trend_test(data, target_col='target'):
 
 
 def nonparametric_analysis(data, target_col='target', create_plots=True,
-                           top_n=10, group_names_map=None):
+                           top_n=10, group_names_map=None, save_path=None):
     """
     Comprehensive non-parametric analysis: selects the appropriate test(s)
     based on the number of groups and returns all results.
 
-    For 2 groups  → Mann-Whitney U
-    For 3+ groups → Kruskal-Wallis + Jonckheere-Terpstra + Spearman trend
+    For 2 groups  -> Mann-Whitney U
+    For 3+ groups -> Kruskal-Wallis + Jonckheere-Terpstra + Spearman trend
+
+    Parameters
+    ----------
+    data           : DataFrame with protein columns and target column
+    target_col     : name of the binary/ordinal target column
+    create_plots   : whether to create box plots
+    top_n          : max number of proteins to plot (ranked by p-value)
+    group_names_map: dict mapping target values to display labels
+    save_path      : if provided, save the figure to this file path instead
+                     of displaying it (e.g. 'Results/PerioNoperio/boxplots.png')
     """
-    print("=== NON-PARAMETRIC ANALYSIS ===\n")
     unique_targets = sorted(data[target_col].unique())
     n_groups = len(unique_targets)
-    print(f"Target variable: {n_groups} groups {unique_targets}")
     results = {}
 
     if n_groups == 2:
-        print("\n1. Mann-Whitney U Test")
-        print("-" * 50)
         mw_results = mann_whitney_analysis(data, target_col)
         results['mann_whitney'] = mw_results
         main_results = mw_results
 
     elif n_groups >= 3:
-        print("\n1. Kruskal-Wallis Test (non-parametric ANOVA)")
-        print("-" * 50)
         kw_results = kruskal_wallis_analysis(data, target_col)
         results['kruskal_wallis'] = kw_results
-
-        print("\n2. Jonckheere-Terpstra Test (trend)")
-        print("-" * 50)
         jt_results = jonckheere_terpstra_test(data, target_col)
         results['jonckheere_terpstra'] = jt_results
-
-        print("\n3. Spearman Correlation Test (monotonic trend)")
-        print("-" * 50)
         spearman_results = spearman_trend_test(data, target_col)
         results['spearman_trend'] = spearman_results
         main_results = kw_results
@@ -556,96 +542,315 @@ def nonparametric_analysis(data, target_col='target', create_plots=True,
         return results
 
     if create_plots:
-        top_proteins = main_results.head(top_n)['protein'].tolist()
-        n_plots = min(len(top_proteins), 10)
-        fig, axes = plt.subplots(2, 5, figsize=(20, 8))
-        axes = axes.flatten()
+        proteins_to_plot = main_results.head(top_n)['protein'].tolist()
+        n_plots = len(proteins_to_plot)
 
-        for i, protein in enumerate(top_proteins[:n_plots]):
-            data_melted = []
-            for tv in unique_targets:
-                subset = data[data[target_col] == tv][protein].dropna()
-                gname = group_names_map.get(tv, str(tv)) if group_names_map else str(tv)
-                data_melted.extend({'protein_level': v, 'group': gname} for v in subset)
+        if n_plots > 0:
+            ncols = min(n_plots, 5)
+            nrows = (n_plots + ncols - 1) // ncols  # ceiling division
+            fig, axes = plt.subplots(nrows, ncols, figsize=(4 * ncols, 4 * nrows))
+            axes = np.array(axes).flatten()
 
-            plot_data = pd.DataFrame(data_melted)
-            if len(plot_data) > 0:
-                sns.boxplot(data=plot_data, x='group', y='protein_level', ax=axes[i])
-                row = main_results[main_results['protein'] == protein].iloc[0]
+            def _fmt_p(p):
+                if p < 0.001: return 'p≤0.001'
+                if p < 0.01:  return 'p≤0.01'
+                if p < 0.05:  return 'p≤0.05'
+                return 'ns'
 
-                def _fmt_p(p):
-                    if p < 0.001: return 'p<0.001'
-                    if p < 0.01:  return 'p<0.01'
-                    if p < 0.05:  return 'p<0.05'
-                    return f'p={p:.2f}'
+            for i, protein in enumerate(proteins_to_plot):
+                data_melted = []
+                for tv in unique_targets:
+                    subset = data[data[target_col] == tv][protein].dropna()
+                    gname = group_names_map.get(tv, str(tv)) if group_names_map else str(tv)
+                    data_melted.extend({'protein_level': v, 'group': gname} for v in subset)
 
-                axes[i].set_title(
-                    f'{protein}\n{_fmt_p(row["p_value"])}, p_adj{_fmt_p(row["p_corrected"])[1:]}'
-                )
-                axes[i].set_ylabel('NPX')
-                axes[i].set_xlabel('')
+                plot_data = pd.DataFrame(data_melted)
+                if len(plot_data) > 0:
+                    sns.boxplot(data=plot_data, x='group', y='protein_level', ax=axes[i])
+                    row = main_results[main_results['protein'] == protein].iloc[0]
+                    axes[i].set_title(
+                        f'{protein}\n{_fmt_p(row["p_value"])}  |  p_adj {_fmt_p(row["p_corrected"])}'
+                    )
+                    axes[i].set_ylabel('NPX')
+                    axes[i].set_xlabel('')
 
-        for i in range(n_plots, 10):
-            fig.delaxes(axes[i])
+            for i in range(n_plots, len(axes)):
+                fig.delaxes(axes[i])
 
-        plt.tight_layout()
-        plt.subplots_adjust(wspace=0.15)
-        plt.show()
+            plt.tight_layout()
+            plt.subplots_adjust(wspace=0.3)
 
-    print(f"\nSUMMARY")
-    print("=" * 50)
+            if save_path:
+                plt.savefig(save_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                print(f"Box plots saved to {save_path}")
+            else:
+                plt.show()
+
     if n_groups == 2:
         sig = mw_results['significant_corrected'].sum()
-        print(f"Significant proteins (Mann-Whitney, corrected): {sig}/{len(mw_results)}")
-        large = mw_results[mw_results['effect_size_interpretation'] == 'large']
-        print(f"Proteins with large effect size: {len(large)}")
-        if len(large) > 0:
-            print(f"  {large['protein'].tolist()}")
-    else:
-        sig_kw = kw_results['significant_corrected'].sum()
-        sig_jt = jt_results['significant_corrected'].sum()
-        sig_sp = spearman_results['significant_corrected'].sum()
-        print(f"Significant (Kruskal-Wallis, corrected): {sig_kw}/{len(kw_results)}")
-        print(f"Significant (Jonckheere-Terpstra, corrected): {sig_jt}/{len(jt_results)}")
-        print(f"Significant (Spearman trend, corrected): {sig_sp}/{len(spearman_results)}")
+        print(f"\nSignificant after FDR correction: {sig}/{len(mw_results)}")
 
-        overlap_all = (
-            set(kw_results[kw_results['significant_corrected']]['protein']) &
-            set(jt_results[jt_results['significant_corrected']]['protein']) &
-            set(spearman_results[spearman_results['significant_corrected']]['protein'])
-        )
-        print(f"Significant in all three tests: {len(overlap_all)}")
-        if overlap_all:
-            print(f"  {list(overlap_all)}")
+    else:
+        # For each protein tested, report whether it shows a significant trend
+        proteins_tested = kw_results['protein'].tolist()
+        print(f"\nTrend significance per protein (FDR-corrected):")
+        print(f"  {'Protein':<25} {'Kruskal-Wallis':<18} {'Jonckheere-Terpstra':<22} {'Spearman'}")
+        print(f"  {'-'*25} {'-'*18} {'-'*22} {'-'*10}")
+        for protein in proteins_tested:
+            kw_row = kw_results[kw_results['protein'] == protein]
+            jt_row = jt_results[jt_results['protein'] == protein] if len(jt_results) > 0 else pd.DataFrame()
+            sp_row = spearman_results[spearman_results['protein'] == protein] if len(spearman_results) > 0 else pd.DataFrame()
+
+            kw_sig = 'yes' if not kw_row.empty and kw_row.iloc[0]['significant_corrected'] else 'no'
+            jt_sig = 'yes' if not jt_row.empty and jt_row.iloc[0]['significant_corrected'] else 'no'
+            sp_sig = 'yes' if not sp_row.empty and sp_row.iloc[0]['significant_corrected'] else 'no'
+            print(f"  {protein:<25} {kw_sig:<18} {jt_sig:<22} {sp_sig}")
 
     return results
+
+
+# ── Normality-aware per-protein tests ────────────────────────────────────────
+
+def _fmt_sig(p):
+    """Format a p-value as a significance threshold label."""
+    if p < 0.001: return 'p≤0.001'
+    if p < 0.01:  return 'p≤0.01'
+    if p < 0.05:  return 'p≤0.05'
+    return 'ns'
+
+
+def _protein_normality(data, protein, target_col):
+    """Return True if the protein passes Shapiro-Wilk (p > 0.05) in ALL groups."""
+    for tv in data[target_col].unique():
+        vals = data[data[target_col] == tv][protein].dropna()
+        if len(vals) < 3:
+            return False
+        _, p = shapiro(vals)
+        if p <= 0.05:
+            return False
+    return True
+
+
+def two_group_test(data, protein, target_col):
+    """t-test if both groups are normal, Mann-Whitney otherwise.
+
+    Returns (test_name, p_value).
+    """
+    unique_targets = sorted(data[target_col].unique())
+    g1 = data[data[target_col] == unique_targets[0]][protein].dropna()
+    g2 = data[data[target_col] == unique_targets[1]][protein].dropna()
+    if _protein_normality(data, protein, target_col):
+        _, p = ttest_ind(g1, g2)
+        return 't-test', float(p)
+    else:
+        _, p = mannwhitneyu(g1, g2, alternative='two-sided')
+        return 'Mann-Whitney', float(p)
+
+
+def multi_group_test(data, protein, target_col):
+    """One-way ANOVA if all groups are normal, Kruskal-Wallis otherwise.
+
+    Returns (test_name, p_value).
+    """
+    groups = [
+        data[data[target_col] == tv][protein].dropna()
+        for tv in sorted(data[target_col].unique())
+    ]
+    if _protein_normality(data, protein, target_col):
+        _, p = f_oneway(*groups)
+        return 'ANOVA', float(p)
+    else:
+        _, p = kruskal(*groups)
+        return 'Kruskal-Wallis', float(p)
+
+
+def trend_test(data, protein, target_col):
+    """Linear regression if normal, Jonckheere-Terpstra otherwise.
+
+    Returns (test_name, p_value, direction).
+    """
+    clean = data[[protein, target_col]].dropna()
+    if _protein_normality(data, protein, target_col):
+        X = sm.add_constant(clean[target_col].astype(float))
+        model = sm.OLS(clean[protein].astype(float), X).fit()
+        p = float(model.pvalues[target_col])
+        direction = 'increasing' if model.params[target_col] > 0 else 'decreasing'
+        return 'Linear', p, direction
+    else:
+        groups = [
+            data[data[target_col] == tv][protein].dropna().values
+            for tv in sorted(data[target_col].unique())
+        ]
+        j_stat, n_comp = 0, 0
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                u, _ = mannwhitneyu(groups[i], groups[j], alternative='two-sided')
+                j_stat += len(groups[i]) * len(groups[j]) - u
+                n_comp  += len(groups[i]) * len(groups[j])
+        expected = n_comp / 2
+        n_total  = sum(len(g) for g in groups)
+        var = (n_total * (n_total - 1) * (2 * n_total + 5)) / 72
+        if var > 0:
+            z = (j_stat - expected) / np.sqrt(var)
+            p = float(2 * (1 - stats.norm.cdf(abs(z))))
+        else:
+            z, p = 0.0, 1.0
+        direction = 'increasing' if z > 0 else 'decreasing'
+        return 'JT', p, direction
+
+
+def correlation_test(data, protein, target_col):
+    """Pearson if normal, Spearman otherwise.
+
+    Returns (test_name, coefficient, p_value).
+    """
+    clean = data[[protein, target_col]].dropna()
+    if _protein_normality(data, protein, target_col):
+        r, p = pearsonr(clean[protein], clean[target_col])
+        return 'Pearson', float(r), float(p)
+    else:
+        rho, p = spearmanr(clean[protein], clean[target_col])
+        return 'Spearman', float(rho), float(p)
+
+
+def _make_boxplots(data, results_df, proteins, target_col,
+                   group_names_map, unique_targets, save_path):
+    """Create box plots for a list of proteins with significance in titles."""
+    n_plots = len(proteins)
+    if n_plots == 0:
+        return
+    ncols = min(n_plots, 5)
+    nrows = (n_plots + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(4 * ncols, 4 * nrows))
+    axes = np.array(axes).flatten()
+
+    for i, protein in enumerate(proteins):
+        data_melted = []
+        for tv in unique_targets:
+            subset = data[data[target_col] == tv][protein].dropna()
+            gname = group_names_map.get(tv, str(tv)) if group_names_map else str(tv)
+            data_melted.extend({'protein_level': v, 'group': gname} for v in subset)
+        plot_data = pd.DataFrame(data_melted)
+        if len(plot_data) > 0:
+            sns.boxplot(data=plot_data, x='group', y='protein_level', ax=axes[i])
+            row = results_df[results_df['protein'] == protein].iloc[0]
+            axes[i].set_title(
+                f'{protein}\n{_fmt_sig(row["p_value"])}  |  p_adj {_fmt_sig(row["p_corrected"])}'
+            )
+            axes[i].set_ylabel('NPX')
+            axes[i].set_xlabel('')
+
+    for i in range(n_plots, len(axes)):
+        fig.delaxes(axes[i])
+    plt.tight_layout()
+    plt.subplots_adjust(wspace=0.3)
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
+        print(f"  Box plots saved to {save_path}")
+    else:
+        plt.show()
+
+
+def stable_protein_statistics(data, stable_proteins, target_col='target',
+                               group_names_map=None, save_path=None):
+    """
+    Normality-aware statistical tests for stable proteins identified by nestedCV.
+
+    For 2 groups: t-test (normal) or Mann-Whitney (non-normal) per protein.
+    For 3 groups: ANOVA/KW + Linear/JT + Pearson/Spearman per protein.
+
+    FDR correction (BH) applied across proteins within each test type.
+    Prints a clean table; creates and saves box plots.
+
+    Returns a DataFrame (2 groups) or dict of DataFrames (3 groups).
+    """
+    unique_targets = sorted(data[target_col].unique())
+    n_groups = len(unique_targets)
+
+    if n_groups == 2:
+        rows = []
+        for protein in stable_proteins:
+            tname, p = two_group_test(data, protein, target_col)
+            rows.append({'protein': protein, 'test': tname, 'p_value': p})
+
+        results_df = pd.DataFrame(rows)
+        if len(results_df) > 0:
+            _, p_adj, _, _ = multipletests(results_df['p_value'], method='fdr_bh')
+            results_df['p_corrected'] = p_adj
+
+        print(f"  {'Protein':<25} {'Test':<14} {'p':<10} {'p_adj'}")
+        print(f"  {'-'*25} {'-'*14} {'-'*10} {'-'*10}")
+        for _, row in results_df.iterrows():
+            print(f"  {row['protein']:<25} {row['test']:<14} "
+                  f"{_fmt_sig(row['p_value']):<10} {_fmt_sig(row['p_corrected'])}")
+
+        _make_boxplots(data, results_df, stable_proteins, target_col,
+                       group_names_map, unique_targets, save_path)
+        return results_df
+
+    elif n_groups >= 3:
+        group_rows, trend_rows, corr_rows = [], [], []
+        for protein in stable_proteins:
+            gname, gp          = multi_group_test(data, protein, target_col)
+            tname, tp, tdir    = trend_test(data, protein, target_col)
+            cname, ccoef, cp   = correlation_test(data, protein, target_col)
+            group_rows.append({'protein': protein, 'test': gname, 'p_value': gp})
+            trend_rows.append({'protein': protein, 'test': tname, 'p_value': tp,
+                                'direction': tdir})
+            corr_rows.append({'protein':  protein, 'test': cname, 'coef': ccoef,
+                               'p_value': cp})
+
+        group_df = pd.DataFrame(group_rows)
+        trend_df = pd.DataFrame(trend_rows)
+        corr_df  = pd.DataFrame(corr_rows)
+
+        for df in [group_df, trend_df, corr_df]:
+            if len(df) > 0:
+                _, p_adj, _, _ = multipletests(df['p_value'], method='fdr_bh')
+                df['p_corrected'] = p_adj
+
+        # Print table
+        print(f"  {'Protein':<25} {'Group differences':<26} "
+              f"{'Trend':<26} {'Correlation'}")
+        print(f"  {'':<25} {'(ANOVA / Kruskal-Wallis)':<26} "
+              f"{'(Linear / JT)':<26} {'(Pearson / Spearman)'}")
+        print(f"  {'-'*25} {'-'*26} {'-'*26} {'-'*22}")
+        for protein in stable_proteins:
+            gr = group_df[group_df['protein'] == protein].iloc[0]
+            tr = trend_df[trend_df['protein'] == protein].iloc[0]
+            cr = corr_df[corr_df['protein']  == protein].iloc[0]
+            g_cell = f"{gr['test']:<16} {_fmt_sig(gr['p_corrected'])}"
+            t_cell = f"{tr['test']:<8} {_fmt_sig(tr['p_corrected'])} ({tr['direction'][:1].upper()})"
+            c_cell = f"{cr['test']:<10} {_fmt_sig(cr['p_corrected'])}"
+            print(f"  {protein:<25} {g_cell:<26} {t_cell:<26} {c_cell}")
+
+        return {'group_differences': group_df, 'trend': trend_df, 'correlation': corr_df}
+
+    else:
+        print("  Need at least 2 groups.")
+        return {}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 # D. CONFOUNDER ANALYSIS
 # ══════════════════════════════════════════════════════════════════════════════
 
-def check_residual_assumptions(model, model_name="Model"):
-    """Check normality of residuals via Shapiro-Wilk test."""
+def _residual_normality_p(model):
+    """Return Shapiro-Wilk p-value on model residuals, or None if insufficient data."""
     residuals = model.resid
-    print(f"\n{'='*70}")
-    print(f"RESIDUAL DIAGNOSTICS: {model_name}")
-    print(f"{'='*70}")
-    print("\n1. NORMALITY OF RESIDUALS")
-    print("-" * 70)
-
     if len(residuals) >= 3:
-        shapiro_stat, shapiro_p = shapiro(residuals)
-        print(f"Shapiro-Wilk Test:")
-        print(f"  Statistic: {shapiro_stat:.4f}   p-value: {shapiro_p:.4f}")
-        if shapiro_p > 0.05:
-            print("  Result: Residuals are NORMALLY distributed (p > 0.05)")
-        else:
-            print("  Result: Residuals are NOT normally distributed (p <= 0.05)")
-    else:
-        print("  Insufficient data for normality test")
+        _, p = shapiro(residuals)
+        return float(p)
+    return None
 
-    print(f"{'='*70}\n")
+
+def _fmt_p_exact(p):
+    """Format a p-value as a short string (exact to 3 dp, or <0.001)."""
+    if p is None:
+        return 'n/a'
+    return '<0.001' if p < 0.001 else f'{p:.3f}'
 
 
 def confounder_analysis(df, protein, disease_label, confounders, use_robust_se=False):
@@ -656,166 +861,95 @@ def confounder_analysis(df, protein, disease_label, confounders, use_robust_se=F
       - Multivariable regression with backward elimination (n >= 10 * n_predictors)
       - Univariate selection then multivariable regression
 
-    Parameters
-    ----------
-    df            : DataFrame with protein, disease_label and confounder columns
-    protein       : dependent variable (protein column name)
-    disease_label : main independent variable (e.g. 'target')
-    confounders   : list of confounder column names
-    use_robust_se : use HC3 robust standard errors (recommended when residuals
-                    are non-normal or heteroscedastic)
+    Prints a concise summary: selected confounders, residual normality,
+    and p-values of target + selected variables in the final model.
     """
     df = df.copy()
-    cols_needed = [protein, disease_label] + confounders
-    for col in cols_needed:
+    for col in [protein, disease_label] + confounders:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
     df = df.dropna(subset=[protein, disease_label])
 
-    print(f"{'='*70}")
-    print(f"NORMALITY CHECK: {protein}")
-    print(f"{'='*70}")
-    protein_values = df[protein].dropna()
-    if len(protein_values) >= 3:
-        shapiro_stat, shapiro_p = shapiro(protein_values)
-        print(f"Shapiro-Wilk: stat={shapiro_stat:.4f}  p={shapiro_p:.4f}")
-        status = "NORMALLY distributed" if shapiro_p > 0.05 else "NOT normally distributed"
-        print(f"Result: {protein} is {status}")
-    else:
-        print("Insufficient data for normality test")
-    print(f"{'='*70}\n")
-
     n_samples = len(df)
-    max_features = n_samples / 10
     n_predictors = len(confounders) + 1
-    print(f"{'='*70}")
-    print(f"SAMPLE SIZE CHECK")
-    print(f"  n={n_samples}  max features (n/10)={max_features:.1f}  "
-          f"predictors={n_predictors}")
-    satisfied = n_predictors <= max_features
-    print(f"  Rule satisfied: {'YES' if satisfied else 'NO'}")
-    print(f"{'='*70}\n")
+    satisfied = n_predictors <= n_samples / 10
+
+    def _fit(X_df, y_series):
+        X = sm.add_constant(X_df)
+        return (sm.OLS(y_series, X).fit(cov_type='HC3')
+                if use_robust_se else sm.OLS(y_series, X).fit())
 
     if satisfied:
         # ── Approach 1: backward elimination ────────────────────────────────
-        print("Using MULTIVARIABLE REGRESSION with BACKWARD ELIMINATION")
-        all_vars = [protein, disease_label] + confounders
-        df_full = df[all_vars].dropna()
+        df_full = df[[protein, disease_label] + confounders].dropna()
         current_predictors = [disease_label] + confounders
-        eliminated_vars = []
-        step = 0
 
         while True:
-            step += 1
-            X = sm.add_constant(df_full[current_predictors])
-            y = df_full[protein]
-            model = sm.OLS(y, X).fit(cov_type='HC3') if use_robust_se else sm.OLS(y, X).fit()
+            model = _fit(df_full[current_predictors], df_full[protein])
             pvalues = model.pvalues.drop('const', errors='ignore')
             max_pvalue = pvalues.max()
-            max_var = pvalues.idxmax()
-            print(f"Step {step} — highest p-value: {max_var} = {max_pvalue:.4f}")
-
-            if max_pvalue > 0.1:
-                print(f"  Eliminating {max_var}")
-                current_predictors.remove(max_var)
-                eliminated_vars.append((max_var, max_pvalue))
+            if max_pvalue > 0.1 and len(current_predictors) > 1:
+                current_predictors.remove(pvalues.idxmax())
             else:
-                print("  All remaining variables p <= 0.1. Stopping.")
                 break
 
-            if len(current_predictors) == 0:
-                current_predictors = [disease_label]
-                break
-
-        X_final = sm.add_constant(df_full[current_predictors])
-        y_final = df_full[protein]
-        model_final = (sm.OLS(y_final, X_final).fit(cov_type='HC3')
-                       if use_robust_se else sm.OLS(y_final, X_final).fit())
-
-        print(model_final.summary())
-        check_residual_assumptions(model_final, "Final Model (Backward Elimination)")
-
-        se_label = 'Robust_SE' if use_robust_se else 'Std_Error'
-        final_results = pd.DataFrame({
-            'Variable': model_final.params.index,
-            'Coefficient': model_final.params.values.round(4),
-            se_label: model_final.bse.values.round(4),
-            't_statistic': model_final.tvalues.values.round(4),
-            'p_value': [f"{p:.4f}" if p >= 0.0001 else "<0.0001"
-                        for p in model_final.pvalues.values],
-            'CI_lower': model_final.conf_int()[0].values.round(4),
-            'CI_upper': model_final.conf_int()[1].values.round(4),
-            'Significant': ['Yes' if p <= 0.05 else 'No'
-                            for p in model_final.pvalues.values]
-        })
-        print(final_results.to_string())
+        final_model = _fit(df_full[current_predictors], df_full[protein])
+        selected_confounders = [v for v in current_predictors if v != disease_label]
+        approach = 'backward elimination'
 
     else:
         # ── Approach 2: univariate selection then multivariable ──────────────
-        print("Using UNIVARIATE SELECTION then MULTIVARIABLE REGRESSION")
         univariate_results = []
-
         for conf in confounders:
             df_sub = df[[protein, disease_label, conf]].dropna()
             if len(df_sub) == 0:
                 continue
-            X = sm.add_constant(df_sub[[disease_label, conf]])
-            y = df_sub[protein]
-            model = (sm.OLS(y, X).fit(cov_type='HC3')
-                     if use_robust_se else sm.OLS(y, X).fit())
+            model = _fit(df_sub[[disease_label, conf]], df_sub[protein])
             univariate_results.append({
                 'Confounder': conf,
-                'Disease_pvalue': model.pvalues[disease_label],
                 'Confounder_pvalue': model.pvalues[conf],
-                'Disease_coef': model.params[disease_label],
-                'Confounder_coef': model.params[conf],
-                'R_squared': model.rsquared,
-                'N_obs': len(df_sub),
-                'Selected': 'Yes' if model.pvalues[conf] <= 0.1 else 'No'
             })
 
-        univariate_df = pd.DataFrame(univariate_results)
-        if univariate_df.empty:
-            print("No valid confounder data found — skipping.")
+        if not univariate_results:
+            print(f"  {protein}: no valid confounder data — skipping.")
             return
 
-        print(univariate_df.to_string())
+        univariate_df = pd.DataFrame(univariate_results)
         selected_confounders = (
             univariate_df[univariate_df['Confounder_pvalue'] <= 0.1]['Confounder'].tolist()
         )
-        print(f"Selected confounders (p <= 0.1): {selected_confounders}")
 
-        disease_pvalues = univariate_df['Disease_pvalue'].values
-        disease_selected = bool(disease_pvalues[0] <= 0.1) if len(disease_pvalues) > 0 else False
-        independent_vars = (
-            ([disease_label] if disease_selected else []) + selected_confounders
+        independent_vars = [disease_label] + selected_confounders
+        df_multi = df[[protein, disease_label] + selected_confounders].dropna()
+        if df_multi.empty or len(independent_vars) == 0:
+            print(f"  {protein}: no variables selected — skipping.")
+            return
+
+        final_model = _fit(df_multi[independent_vars], df_multi[protein])
+        approach = 'univariate selection'
+
+    # ── Print concise summary ────────────────────────────────────────────────
+    residual_p = _residual_normality_p(final_model)
+    pvals = final_model.pvalues.drop('const', errors='ignore')
+    coefs = final_model.params.drop('const', errors='ignore')
+
+    # Univariate selected confounders (only for approach 2)
+    if approach == 'univariate selection' and selected_confounders:
+        conf_str = ', '.join(
+            f"{c} (p={_fmt_p_exact(univariate_df.loc[univariate_df['Confounder']==c, 'Confounder_pvalue'].iloc[0])})"
+            for c in selected_confounders
         )
+    elif approach == 'backward elimination' and selected_confounders:
+        conf_str = ', '.join(selected_confounders)
+    else:
+        conf_str = 'none'
 
-        if independent_vars:
-            df_multi = df[[protein, disease_label] + selected_confounders].dropna()
-            X_multi = sm.add_constant(df_multi[independent_vars])
-            y_multi = df_multi[protein]
-            model_multi = (sm.OLS(y_multi, X_multi).fit(cov_type='HC3')
-                           if use_robust_se else sm.OLS(y_multi, X_multi).fit())
-            print(model_multi.summary())
-            check_residual_assumptions(model_multi, "Multivariable Model")
-
-            se_label = 'Robust_SE' if use_robust_se else 'Std_Error'
-            multi_results = pd.DataFrame({
-                'Variable': model_multi.params.index,
-                'Coefficient': model_multi.params.values.round(4),
-                se_label: model_multi.bse.values.round(4),
-                't_statistic': model_multi.tvalues.values.round(4),
-                'p_value': [f"{p:.4f}" if p >= 0.0001 else "<0.0001"
-                            for p in model_multi.pvalues.values],
-                'CI_lower': model_multi.conf_int()[0].values.round(4),
-                'CI_upper': model_multi.conf_int()[1].values.round(4),
-                'Significant': ['Yes' if p <= 0.05 else 'No'
-                                for p in model_multi.pvalues.values]
-            })
-            print(multi_results.to_string())
-        else:
-            print("No confounders or disease label selected (all p > 0.1).")
+    print(f"  Confounders selected (p≤0.1): {conf_str}")
+    print(f"  Residuals — Shapiro-Wilk p={_fmt_p_exact(residual_p)}")
+    print(f"  {'Variable':<28} {'Coefficient':>12}   p-value")
+    print(f"  {'-'*28} {'-'*12}   {'-'*10}")
+    for var in pvals.index:
+        print(f"  {var:<28} {coefs[var]:>12.4f}   {_fmt_p_exact(pvals[var])}")
 
 
 def run_confounder_analysis(df, protein_disease_matches, confounder_df,
@@ -837,8 +971,6 @@ def run_confounder_analysis(df, protein_disease_matches, confounder_df,
     for match in protein_disease_matches:
         protein = match['protein']
         target = match['target']
-        print(f"\n{'='*70}")
-        print(f"Confounder analysis — protein: {protein}  |  target: {target}")
-        print(f"{'='*70}\n")
+        print(f"\n  {protein}")
         confounder_analysis(merged_df, protein, target, confounders,
                             use_robust_se=use_robust_se)
